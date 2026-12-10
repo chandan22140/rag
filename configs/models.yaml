@@ -1,0 +1,6 @@
+{
+  "dense": {"provider": "local", "model": "hash-embedding-v1", "revision": "1"},
+  "reranker": {"provider": "local", "model": "lexical-cross-encoder-v1", "revision": "1"},
+  "generator": {"provider": "local", "model": "grounded-extractive-v1", "revision": "1"}
+}
+

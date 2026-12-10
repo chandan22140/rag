@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "domain-rag-benchmark"
+version = "0.1.0"
+description = "Reproducible, evidence-grounded domain RAG benchmark"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.optional-dependencies]
+api = ["fastapi>=0.115", "uvicorn>=0.30"]
+pdf = ["pypdf>=5"]
+models = ["sentence-transformers>=3"]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+domain-rag = "common.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+

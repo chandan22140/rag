@@ -1,0 +1,10 @@
+services:
+  api:
+    build: .
+    ports: ["8000:8000"]
+    environment:
+      DOMAIN_RAG_CONFIG: /app/configs/finance.yaml
+    volumes:
+      - ./data:/app/data
+      - ./indexes:/app/indexes
+

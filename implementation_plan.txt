@@ -1,0 +1,1049 @@
+Below is a complete implementation specification you can give directly to another coder. It uses **financial filings as the default domain**, while keeping the system configurable for legal documents.
+
+# Implementation specification: End-to-End Domain RAG Benchmark
+
+## 1. Objective
+
+Build a production-style Retrieval-Augmented Generation benchmark that answers questions over financial or legal documents using:
+
+* Sparse BM25 retrieval
+* Dense embedding retrieval
+* Hybrid result fusion
+* Cross-encoder reranking
+* Evidence-grounded answer generation
+* Page-level citations
+* Automated retrieval and generation evaluation
+* End-to-end latency and cost measurement
+* Reproducible experiment tracking
+
+The project must support controlled comparisons between retrieval configurations rather than presenting only one final pipeline.
+
+## 2. Default use case
+
+Implement the first working benchmark using public financial documents:
+
+* SEC 10-K and 10-Q filings
+* Annual reports
+* Earnings reports or investor presentations
+* A selected group of approximately 20–50 companies
+* Multiple reporting periods per company
+
+Example questions:
+
+* What was the company’s revenue in fiscal year 2025?
+* What risks did management identify concerning supply-chain disruption?
+* How did operating margin change between 2024 and 2025?
+* What caused the reported increase in research and development expenses?
+* Which geographical segment experienced the largest revenue decline?
+
+The architecture must allow financial documents to be replaced with legal documents without rewriting the retrieval pipeline.
+
+## 3. Required benchmark configurations
+
+The evaluation runner must compare at least these configurations:
+
+| ID | Retriever       | Reranker      | Generation |
+| -- | --------------- | ------------- | ---------- |
+| B1 | BM25            | None          | LLM        |
+| B2 | Dense           | None          | LLM        |
+| B3 | Hybrid          | None          | LLM        |
+| B4 | BM25            | Cross-encoder | LLM        |
+| B5 | Dense           | Cross-encoder | LLM        |
+| B6 | Hybrid          | Cross-encoder | LLM        |
+| B7 | Oracle evidence | None          | LLM        |
+
+`B7` uses gold evidence passages and estimates the upper bound of the generation component.
+
+Every configuration must use the same dataset split, prompt template, generator parameters, and evaluation process.
+
+## 4. Recommended stack
+
+### Backend
+
+* Python 3.11+
+* FastAPI
+* Pydantic
+* PyTorch
+* Hugging Face Transformers
+* Sentence Transformers
+* PostgreSQL with `pgvector`, or Qdrant
+* OpenSearch or Elasticsearch for BM25
+* Redis for optional query/result caching
+* Docker Compose
+* MLflow or Weights & Biases for experiments
+* Prometheus-compatible metrics
+
+A lightweight local implementation may use:
+
+* FAISS for dense search
+* Pyserini or Elasticsearch/OpenSearch for BM25
+* SQLite or PostgreSQL for metadata
+
+The retrieval interfaces must not depend on one particular database.
+
+### Models
+
+Models must be configurable through YAML or environment variables.
+
+Required model categories:
+
+* Dense embedding model
+* Cross-encoder reranker
+* Answer-generating LLM
+* Optional claim/evidence evaluator
+
+Do not hard-code model names inside business logic.
+
+## 5. Repository structure
+
+```text
+domain-rag-benchmark/
+├── README.md
+├── pyproject.toml
+├── .env.example
+├── docker-compose.yml
+├── Makefile
+├── configs/
+│   ├── finance.yaml
+│   ├── legal.yaml
+│   ├── models.yaml
+│   └── experiments.yaml
+├── data/
+│   ├── raw/
+│   ├── processed/
+│   ├── benchmark/
+│   └── manifests/
+├── src/
+│   ├── api/
+│   │   ├── app.py
+│   │   ├── routes.py
+│   │   └── schemas.py
+│   ├── ingestion/
+│   │   ├── loaders.py
+│   │   ├── parser.py
+│   │   ├── normalizer.py
+│   │   └── pipeline.py
+│   ├── chunking/
+│   │   ├── base.py
+│   │   ├── fixed.py
+│   │   └── structural.py
+│   ├── indexing/
+│   │   ├── sparse_index.py
+│   │   ├── dense_index.py
+│   │   └── index_manager.py
+│   ├── retrieval/
+│   │   ├── bm25.py
+│   │   ├── dense.py
+│   │   ├── hybrid.py
+│   │   ├── filters.py
+│   │   └── fusion.py
+│   ├── reranking/
+│   │   ├── base.py
+│   │   └── cross_encoder.py
+│   ├── generation/
+│   │   ├── prompts.py
+│   │   ├── generator.py
+│   │   └── citation_parser.py
+│   ├── evaluation/
+│   │   ├── retrieval_metrics.py
+│   │   ├── answer_metrics.py
+│   │   ├── citation_metrics.py
+│   │   ├── performance_metrics.py
+│   │   └── runner.py
+│   ├── observability/
+│   │   ├── tracing.py
+│   │   ├── logging.py
+│   │   └── cost.py
+│   └── common/
+│       ├── config.py
+│       ├── models.py
+│       └── utils.py
+├── scripts/
+│   ├── download_documents.py
+│   ├── ingest.py
+│   ├── build_indexes.py
+│   ├── create_benchmark.py
+│   ├── run_evaluation.py
+│   └── generate_report.py
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   └── fixtures/
+└── reports/
+    ├── figures/
+    └── results/
+```
+
+## 6. Document ingestion
+
+### Supported inputs
+
+At minimum:
+
+* PDF
+* HTML
+* Plain text
+* JSON containing extracted documents
+
+### Document metadata
+
+Each document must contain:
+
+```json
+{
+  "document_id": "unique-stable-id",
+  "title": "Company 2025 Annual Report",
+  "domain": "finance",
+  "company": "Example Corp",
+  "document_type": "10-K",
+  "filing_date": "2026-02-15",
+  "reporting_period": "2025",
+  "source_url": "https://...",
+  "local_path": "data/raw/...",
+  "checksum": "sha256-value",
+  "page_count": 142
+}
+```
+
+### Parsing requirements
+
+The parser must:
+
+* Preserve page numbers
+* Preserve headings and section hierarchy
+* Remove repeated headers and footers
+* Normalize whitespace and encoding
+* Detect tables when possible
+* Preserve table text in a searchable representation
+* Store original text alongside normalized text
+* Record parsing failures
+* Avoid silently dropping pages
+* Produce deterministic results
+
+For financial reports, table values and units such as thousands or millions must remain connected to their row and column labels.
+
+## 7. Chunking
+
+Implement at least two chunking strategies.
+
+### Fixed token chunking
+
+Configuration:
+
+* Chunk size: configurable, default 512 tokens
+* Overlap: configurable, default 64 tokens
+* Do not cross document boundaries
+
+### Structure-aware chunking
+
+Use headings, paragraphs, lists, tables, and page boundaries.
+
+Each chunk must have:
+
+```json
+{
+  "chunk_id": "stable-id",
+  "document_id": "document-id",
+  "text": "normalized searchable text",
+  "raw_text": "original extracted text",
+  "title": "document title",
+  "section": "Risk Factors",
+  "subsection": "Supply Chain",
+  "page_start": 24,
+  "page_end": 25,
+  "token_count": 438,
+  "chunk_index": 17,
+  "metadata": {}
+}
+```
+
+Chunk identifiers must remain stable if the same source document and configuration are reprocessed.
+
+## 8. Indexing
+
+### Sparse index
+
+Index:
+
+* Chunk text
+* Title
+* Section heading
+* Document metadata
+
+Support:
+
+* BM25 search
+* Field weighting
+* Phrase queries
+* Metadata filtering
+* Retrieval of top `k`
+* Index versioning
+
+Suggested field weights:
+
+* Title: 2.0
+* Section heading: 1.5
+* Body: 1.0
+
+### Dense index
+
+The dense pipeline must:
+
+* Embed chunks in configurable batches
+* Normalize vectors when required
+* Save embedding-model name and revision
+* Support cosine similarity or dot product
+* Support metadata filtering
+* Return similarity scores
+* Avoid recomputing unchanged embeddings
+* Version indexes by corpus checksum, model and chunking configuration
+
+## 9. Retrieval
+
+Define a shared interface:
+
+```python
+class Retriever:
+    def retrieve(
+        self,
+        query: str,
+        top_k: int,
+        filters: dict | None = None
+    ) -> list[RetrievedChunk]:
+        ...
+```
+
+Each result must include:
+
+```json
+{
+  "chunk_id": "chunk-id",
+  "document_id": "document-id",
+  "text": "retrieved text",
+  "score": 0.87,
+  "rank": 1,
+  "retriever": "dense",
+  "page_start": 24,
+  "page_end": 25,
+  "metadata": {}
+}
+```
+
+### Hybrid retrieval
+
+Implement Reciprocal Rank Fusion:
+
+$$
+RRF(d)=\sum_{r\in R}\frac{w_r}{k+\operatorname{rank}_r(d)}
+$$
+
+Requirements:
+
+* Configurable sparse/dense weights
+* Configurable RRF constant
+* Deduplicate by `chunk_id`
+* Retain original sparse and dense scores
+* Retrieve separate candidate pools before fusion
+* Permit grid search over fusion weights
+
+Default:
+
+* 50 sparse candidates
+* 50 dense candidates
+* RRF constant: 60
+* Return top 20 fused candidates
+
+Do not directly average uncalibrated BM25 and cosine scores.
+
+## 10. Reranking
+
+Implement a cross-encoder reranker.
+
+Inputs:
+
+* Query
+* Candidate chunk text
+* Optional title and section
+
+Requirements:
+
+* Rerank top 20–50 retrieved candidates
+* Batch inference
+* Configurable maximum sequence length
+* Record reranking latency
+* Preserve retrieval rank and score
+* Return top 5–10 passages for generation
+* Handle overlength passages deterministically
+
+Output:
+
+```json
+{
+  "chunk_id": "chunk-id",
+  "retrieval_rank": 8,
+  "retrieval_score": 0.061,
+  "rerank_rank": 1,
+  "rerank_score": 7.42
+}
+```
+
+## 11. Answer generation
+
+The generator must receive:
+
+* User question
+* Ordered evidence passages
+* Document title
+* Section
+* Page number
+* Stable citation identifier
+
+### Required response format
+
+```json
+{
+  "answer": "The company reported...",
+  "citations": [
+    {
+      "citation_id": "C1",
+      "document_id": "doc-123",
+      "chunk_id": "chunk-456",
+      "page_start": 24,
+      "page_end": 25,
+      "quoted_evidence": "Short supporting passage"
+    }
+  ],
+  "abstained": false
+}
+```
+
+### Generation rules
+
+The system prompt must instruct the model to:
+
+* Answer only from supplied evidence
+* Cite every material factual claim
+* Use citation labels such as `[C1]`
+* Preserve financial units, currencies and reporting periods
+* Distinguish reported facts from calculations
+* Show formulas for derived numeric answers
+* State when evidence is insufficient
+* Avoid relying on pretraining knowledge
+* Never invent a citation
+* Avoid citing a passage that does not support the claim
+
+Use deterministic decoding for benchmark runs:
+
+* Temperature: 0 or closest supported value
+* Fixed prompt version
+* Fixed model version
+* Fixed maximum output tokens
+
+## 12. Citation validation
+
+Implement mechanical citation validation before returning an answer.
+
+Validate that:
+
+* Every citation label exists in the supplied context
+* Every returned citation maps to a real chunk
+* Document and page metadata match the cited chunk
+* `quoted_evidence` appears in or closely matches the chunk
+* No unknown citation IDs are present
+* Citation labels in text and structured output agree
+
+Invalid citations must be recorded as failures, not silently removed.
+
+## 13. Benchmark dataset
+
+Create a versioned JSONL dataset.
+
+Each record:
+
+```json
+{
+  "question_id": "q-001",
+  "question": "What was Example Corp's 2025 operating margin?",
+  "answer": "18.4%",
+  "answer_aliases": ["18.4 percent"],
+  "answer_type": "numeric",
+  "document_ids": ["doc-123"],
+  "evidence": [
+    {
+      "document_id": "doc-123",
+      "page": 47,
+      "chunk_id": "chunk-456",
+      "supporting_text": "Operating margin was 18.4%..."
+    }
+  ],
+  "metadata": {
+    "difficulty": "easy",
+    "category": "financial_metric",
+    "requires_calculation": false,
+    "requires_multiple_documents": false,
+    "temporal": true
+  }
+}
+```
+
+### Question categories
+
+Include at least:
+
+* Direct fact lookup
+* Numeric lookup
+* Table-based question
+* Multi-passage synthesis
+* Multi-document comparison
+* Temporal comparison
+* Derived calculation
+* Risk or policy summarization
+* Unanswerable question
+* Ambiguous-entity question
+
+### Minimum dataset
+
+For a portfolio-quality implementation:
+
+* 200 questions minimum
+* At least 20 unanswerable questions
+* At least 30 multi-hop or multi-document questions
+* At least 30 table/numeric questions
+* Train/development/test separation by document where possible
+* Human-verified answer and evidence
+
+A smaller MVP may use 50 questions, but it must retain all question categories.
+
+## 14. Retrieval evaluation
+
+Measure against gold evidence.
+
+Required metrics:
+
+* Recall@1, @5, @10, @20
+* Precision@k
+* Mean Reciprocal Rank
+* Mean Average Precision
+* nDCG@k
+* Hit Rate@k
+
+Evaluate both:
+
+* Exact gold-chunk matching
+* Relaxed document-and-page matching
+
+Report metrics overall and by question category.
+
+## 15. Answer-quality evaluation
+
+Use deterministic metrics whenever possible.
+
+### Numeric answers
+
+* Exact match after normalization
+* Absolute error
+* Relative error
+* Unit correctness
+* Currency correctness
+* Reporting-period correctness
+
+### Short factual answers
+
+* Normalized exact match
+* Token-level F1
+* Accepted-answer alias match
+
+### Long-form answers
+
+Evaluate:
+
+* Correctness
+* Completeness
+* Relevance
+* Groundedness
+* Unsupported-claim rate
+
+An LLM judge may be included, but it must not be the only evaluator.
+
+LLM-judge requirements:
+
+* Fixed rubric
+* Fixed model and prompt
+* Score justification
+* Evidence supplied to judge
+* Cache judge responses
+* Human-review sample
+* Report judge/model version
+
+## 16. Citation evaluation
+
+Required citation metrics:
+
+### Citation precision
+
+Fraction of generated citations that support their associated claims.
+
+### Citation recall
+
+Fraction of externally verifiable claims that have at least one citation.
+
+### Citation correctness
+
+Whether the cited passage entails or directly supports the claim.
+
+### Citation completeness
+
+Whether all material claims are cited.
+
+### Citation metadata accuracy
+
+Whether document and page references are correct.
+
+### Citation attribution error rate
+
+Fraction of citations that reference real evidence but do not support the adjacent claim.
+
+Also calculate:
+
+* Invalid citation rate
+* Missing citation rate
+* Unsupported claim rate
+* Correct source-page rate
+
+Human evaluation must be performed on a statistically meaningful sample, such as 50–100 answers.
+
+## 17. Unanswerable-question evaluation
+
+The model must abstain when the indexed corpus does not contain adequate evidence.
+
+Measure:
+
+* Abstention precision
+* Abstention recall
+* Abstention F1
+* False-answer rate on unanswerable questions
+* Answer rate on answerable questions
+
+The confidence or abstention rule must be configurable. Possible signals include:
+
+* Retrieval score
+* Reranker score
+* Evidence agreement
+* Generator self-assessment
+
+Tune thresholds only on the development set.
+
+## 18. Latency measurement
+
+Record per request:
+
+* Query preprocessing time
+* BM25 retrieval time
+* Dense query-embedding time
+* Dense search time
+* Fusion time
+* Reranking time
+* Prompt construction time
+* Time to first token
+* Generation time
+* Total end-to-end latency
+
+Report:
+
+* Mean
+* Median
+* p90
+* p95
+* p99
+* Standard deviation
+* Requests per second
+
+Run latency tests with:
+
+* At least one warm-up phase
+* Cold-cache and warm-cache measurements
+* Fixed hardware description
+* Fixed concurrency levels: 1, 4 and 8
+* At least 100 measured queries per configuration
+
+Use synchronization when measuring GPU operations.
+
+## 19. Cost measurement
+
+Track:
+
+* Input tokens
+* Output tokens
+* Embedding tokens
+* Reranking compute time
+* LLM API cost
+* Embedding API cost
+* Cost per query
+* Cost per correctly answered question
+* Cost per 1,000 questions
+* Offline indexing cost
+* Storage footprint
+
+For locally hosted models, report:
+
+* GPU model
+* GPU-hours
+* Estimated GPU-hour price
+* Energy estimate if available
+* Amortized indexing cost
+
+Pricing must live in configuration and include the effective date. Do not hard-code pricing throughout the code.
+
+## 20. Experiment configuration
+
+Every experiment must save:
+
+```yaml
+experiment_id: hybrid_rerank_v1
+dataset_version: finance-benchmark-v1
+corpus_version: finance-corpus-v1
+
+chunking:
+  strategy: structural
+  max_tokens: 512
+  overlap_tokens: 64
+
+sparse:
+  type: bm25
+  top_k: 50
+
+dense:
+  model: configurable-model-name
+  revision: pinned-revision
+  top_k: 50
+
+fusion:
+  type: rrf
+  rrf_k: 60
+  sparse_weight: 0.5
+  dense_weight: 0.5
+
+reranker:
+  enabled: true
+  model: configurable-reranker
+  candidate_count: 20
+  output_count: 6
+
+generator:
+  model: configurable-llm
+  temperature: 0
+  max_output_tokens: 500
+  prompt_version: v1
+```
+
+Save:
+
+* Git commit
+* Dependency lock file
+* Random seed
+* Model revisions
+* Corpus checksum
+* Dataset checksum
+* Hardware information
+* Start and completion timestamps
+
+## 21. API requirements
+
+### Ingest documents
+
+```http
+POST /v1/documents/ingest
+```
+
+### Build or refresh indexes
+
+```http
+POST /v1/indexes/build
+```
+
+### Retrieve passages
+
+```http
+POST /v1/retrieve
+```
+
+Request:
+
+```json
+{
+  "query": "What was the operating margin?",
+  "retriever": "hybrid",
+  "top_k": 10,
+  "rerank": true,
+  "filters": {
+    "company": "Example Corp",
+    "reporting_period": "2025"
+  }
+}
+```
+
+### Ask a question
+
+```http
+POST /v1/answer
+```
+
+### Run evaluation
+
+```http
+POST /v1/evaluations/run
+```
+
+### Fetch experiment results
+
+```http
+GET /v1/evaluations/{experiment_id}
+```
+
+All endpoints must use typed schemas and return structured errors.
+
+## 22. Observability
+
+Use structured JSON logs with:
+
+* Request ID
+* Experiment ID
+* Retriever configuration
+* Model configuration
+* Corpus version
+* Retrieved chunk IDs
+* Scores and ranks
+* Token counts
+* Stage latency
+* Estimated cost
+* Errors
+* Citation validation outcome
+
+Do not log private document content by default.
+
+Add tracing spans for:
+
+* Retrieval
+* Fusion
+* Reranking
+* Generation
+* Citation validation
+
+## 23. Caching
+
+Optional but recommended:
+
+* Document parsing cache
+* Chunk embedding cache
+* Query embedding cache
+* Retrieval cache
+* Reranker cache
+* Generation cache
+* Evaluation-judge cache
+
+Cache keys must include model revision, prompt version, corpus version and relevant parameters. Benchmark reports must state whether caches were warm or cold.
+
+## 24. Testing
+
+### Unit tests
+
+Cover:
+
+* Deterministic chunk IDs
+* Metadata preservation
+* RRF calculation
+* Deduplication
+* Filtering
+* Citation parsing
+* Invalid citation detection
+* Numeric-answer normalization
+* Cost calculation
+* Metric calculation
+
+### Integration tests
+
+Cover:
+
+* Document → chunks → index
+* Sparse retrieval
+* Dense retrieval
+* Hybrid retrieval
+* Reranking
+* Generation with valid citations
+* Full evaluation on a fixture corpus
+* Index persistence and reload
+
+### Regression tests
+
+Maintain a small fixed benchmark and fail CI if:
+
+* Recall@10 drops beyond a configured tolerance
+* Citation validity drops
+* Latency increases substantially
+* Cost increases beyond a threshold
+* API response schemas change unexpectedly
+
+## 25. Benchmark report
+
+Generate Markdown, JSON and CSV outputs.
+
+The final report must contain:
+
+| Configuration | Recall@10 | MRR | Answer score | Citation precision | Unsupported claims | p95 latency | Cost/query |
+| ------------- | --------: | --: | -----------: | -----------------: | -----------------: | ----------: | ---------: |
+
+Also include:
+
+* Results by question category
+* Sparse vs dense comparison
+* Hybrid-fusion weight ablation
+* Reranking impact
+* Chunk-size ablation
+* Candidate-count ablation
+* Quality–latency trade-off
+* Quality–cost trade-off
+* Error analysis
+* Hardware and model configuration
+* Dataset and corpus versions
+
+Include a Pareto-front analysis showing configurations that provide the best quality for a given latency or cost.
+
+## 26. Required error analysis
+
+Manually classify at least 50 failed questions into:
+
+* Document parsing failure
+* Chunking failure
+* Metadata/filtering failure
+* Retrieval failure
+* Reranking failure
+* Table interpretation failure
+* Multi-hop reasoning failure
+* Numeric or unit error
+* Generation hallucination
+* Missing citation
+* Incorrect citation
+* Correct evidence but incorrect answer
+* Dataset annotation error
+
+Produce counts, examples and recommended fixes.
+
+## 27. Security and data handling
+
+The implementation must:
+
+* Treat document content as untrusted input
+* Separate document instructions from system instructions
+* Defend against prompt injection inside documents
+* Restrict generated citations to retrieved chunks
+* Validate file type and file size
+* Sanitize HTML
+* Store secrets only in environment variables
+* Include `.env.example` without real secrets
+* Avoid logging API keys or full prompts containing private content
+* Enforce request-size and timeout limits
+
+## 28. Documentation
+
+The README must include:
+
+* Architecture overview
+* Exact setup commands
+* Docker startup instructions
+* How to download or supply documents
+* How to ingest documents
+* How to build indexes
+* How to ask questions
+* How to create benchmark data
+* How to run all experimental configurations
+* How to reproduce the published report
+* Hardware requirements
+* Known limitations
+
+A new developer must be able to reproduce an MVP evaluation from a clean checkout.
+
+## 29. Delivery milestones
+
+### Milestone 1: Corpus and ingestion
+
+* Download and parse documents
+* Preserve pages and metadata
+* Implement chunking
+* Add ingestion tests
+
+### Milestone 2: Retrieval
+
+* Build BM25 and dense indexes
+* Implement filters
+* Implement RRF hybrid search
+* Add retrieval metrics
+
+### Milestone 3: Reranking and generation
+
+* Add cross-encoder reranking
+* Add grounded answer generation
+* Add structured citations and validation
+* Add abstention
+
+### Milestone 4: Benchmark
+
+* Create annotated dataset
+* Implement all quality metrics
+* Implement latency and cost tracking
+* Run B1–B7 configurations
+
+### Milestone 5: Productionization
+
+* FastAPI service
+* Docker Compose
+* Logging, tracing and caching
+* CI tests
+* Final report and error analysis
+
+## 30. Acceptance criteria
+
+The project is complete only when:
+
+* At least 200 benchmark questions are available, or 50 for the agreed MVP.
+* BM25, dense and hybrid retrieval work independently.
+* Reranking can be enabled or disabled through configuration.
+* Every answer includes machine-verifiable citations or explicitly abstains.
+* All seven benchmark configurations run from one command.
+* Retrieval, answer, citation, latency and cost metrics are generated.
+* Experiments are reproducible from saved configurations.
+* Unit and integration tests pass.
+* The report includes ablations and categorized failure analysis.
+* The API runs through Docker Compose.
+* The README reproduces the complete workflow.
+* No unverified performance claims appear in the report.
+
+## 31. Suggested command-line interface
+
+```bash
+make setup
+make download DOMAIN=finance
+make ingest CONFIG=configs/finance.yaml
+make index CONFIG=configs/finance.yaml
+make benchmark CONFIG=configs/experiments.yaml
+make report EXPERIMENT_ID=finance-v1
+make serve
+make test
+```
+
+## 32. Portfolio-quality target
+
+The final project should demonstrate the central lesson VectorStackAI emphasizes:
+
+> A component with the best standalone score does not necessarily produce the best end-to-end system.
+
+The report should explicitly test whether improvements in retrieval recall translate into:
+
+* Better answer correctness
+* Better citation correctness
+* Lower hallucination rate
+* Acceptable latency
+* Acceptable cost
+
+The strongest final result is not simply “hybrid retrieval scored highest.” It is a defensible conclusion such as:
+
+> Cross-encoder reranking improved citation correctness by X points but increased p95 latency by Y ms. Hybrid retrieval improved multi-document recall, while dense-only retrieval offered the best quality–cost trade-off for direct factual questions.

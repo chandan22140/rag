@@ -1,0 +1,14 @@
+{
+  "domain": "finance",
+  "corpus_version": "finance-corpus-v1",
+  "paths": {"raw": "data/raw", "processed": "data/processed/chunks.jsonl", "index": "indexes/finance"},
+  "chunking": {"strategy": "structural", "max_tokens": 512, "overlap_tokens": 64},
+  "sparse": {"top_k": 50, "k1": 1.5, "b": 0.75, "title_weight": 2.0, "section_weight": 1.5},
+  "dense": {"model": "hash-embedding-v1", "revision": "1", "dimensions": 384, "top_k": 50, "normalize": true},
+  "fusion": {"rrf_k": 60, "sparse_weight": 0.5, "dense_weight": 0.5, "candidate_count": 20},
+  "reranker": {"enabled": true, "model": "lexical-cross-encoder-v1", "candidate_count": 20, "output_count": 6, "max_length": 512},
+  "generator": {"model": "grounded-extractive-v1", "temperature": 0, "max_output_tokens": 500, "prompt_version": "v1"},
+  "abstention": {"minimum_score": 0.0},
+  "pricing": {"effective_date": "2026-09-07", "input_per_million": 0.0, "output_per_million": 0.0, "embedding_per_million": 0.0}
+}
+

@@ -1,0 +1,11 @@
+{
+  "domain": "legal",
+  "corpus_version": "legal-corpus-v1",
+  "paths": {"raw": "data/raw", "processed": "data/processed/chunks.jsonl", "index": "indexes/legal"},
+  "chunking": {"strategy": "structural", "max_tokens": 512, "overlap_tokens": 64},
+  "dense": {"model": "hash-embedding-v1", "revision": "1", "dimensions": 384, "top_k": 50},
+  "fusion": {"rrf_k": 60, "sparse_weight": 0.5, "dense_weight": 0.5},
+  "reranker": {"enabled": true, "output_count": 6},
+  "generator": {"model": "grounded-extractive-v1", "temperature": 0, "prompt_version": "v1"}
+}
+
